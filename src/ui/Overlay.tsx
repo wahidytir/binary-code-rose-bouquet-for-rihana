@@ -6,6 +6,7 @@ import CodePanel from './CodePanel';
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const LETTERS = [...CLOSING_TEXT];
 const NAME_AT = CLOSING_TEXT.lastIndexOf(RECIPIENT_NAME);
+const PICTURE = 'A bouquet of nine red roses drawn with the characters 0 and 1';
 const isName = (i: number) => NAME_AT >= 0 && i >= NAME_AT && i < NAME_AT + RECIPIENT_NAME.length;
 
 const panelHeight = () => Math.round(Math.min(window.innerHeight * 0.32, 320));
@@ -77,7 +78,8 @@ export default function Overlay() {
         '--heart': PALETTE.heart, '--glow': PALETTE.petalMid,
       } as React.CSSProperties}
     >
-      <canvas ref={canvas} role="img" aria-label="A bouquet of nine red roses drawn with the characters 0 and 1" />
+      <canvas ref={canvas} role="img" aria-label={PICTURE} />
+      {failed && <img className="still" src="./bouquet.jpg" alt={PICTURE} />}
       <p ref={top} className="line line-top">{OPENING_TEXT}</p>
       <p ref={bottom} className="line line-bottom">
         <span className="sr-only">{CLOSING_TEXT} ♥</span>

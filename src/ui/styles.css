@@ -65,8 +65,11 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 .code .c { color: #7d6e72; } .code .s { color: #e8b48f; } .code .k { color: #ff7688; }
 .code .t { color: #8fc49a; } .code .n { color: #e6cf9c; } .code .f { color: #ffd4da; }
 
-.failed .line-top { top: 40% !important; opacity: 1; }
-.failed .line-bottom { top: 50% !important; }
+/* No WebGL: a still picture of the same bouquet. */
+.failed canvas { display: none; }
+.still { position: absolute; inset: 9% 0 12%; width: 100%; height: 79%; object-fit: contain; }
+.failed .line-top { top: 9%; opacity: 1; }
+.failed .line-bottom { top: 88%; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 640px) { .code { font-size: 10.5px; padding-left: 8px; } .panel-bar { font-size: 10px; padding-inline: 12px; } }
 @media (prefers-reduced-motion: reduce) { .heart.on { animation: none; transform: none; } .panel, .controls { transition: none; } }
