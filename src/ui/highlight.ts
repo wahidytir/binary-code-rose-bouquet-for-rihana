@@ -1,3 +1,4 @@
+import music from '../audio/musicBox.ts?raw';
 import bouquet from '../geometry/bouquetGenerator.ts?raw';
 import rose from '../geometry/roseGenerator.ts?raw';
 import builder from '../geometry/surfaceBuilder.ts?raw';
@@ -19,6 +20,7 @@ const FILES: [string, string][] = [
   ['src/scene/occlusion.ts', occlusion],
   ['src/scene/Pipeline.ts', pipeline],
   ['src/scene/BinaryBouquetScene.ts', scene],
+  ['src/audio/musicBox.ts', music],
 ];
 
 export type Token = [cls: string, text: string];

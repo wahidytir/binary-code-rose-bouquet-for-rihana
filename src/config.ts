@@ -59,7 +59,10 @@ export const PALETTE = {
   text: '#EAE2E4',
 } as const;
 
-/** Timeline, in seconds. After `end` the bouquet simply keeps living. */
+/**
+ * Timeline, in seconds. After `end` the bouquet simply keeps living. From the
+ * first bloom on, everything falls on the music's beat of `bloomGap`.
+ */
 export const TIMELINE = {
   pullStart: 1.2,
   pullEnd: 2.5,
@@ -69,6 +72,9 @@ export const TIMELINE = {
   pulseStart: 10.5,
   typeStart: 10.8,
   typeEnd: 13.1,
-  heartAt: 13.2,
+  heartAt: 13.3,
+  heartbeat: 5.4, // between two heartbeats
+  loopStart: 14.9, // light climbs a stem again, one every `loopGap`
+  loopGap: 2.7,
   end: 15,
 } as const;

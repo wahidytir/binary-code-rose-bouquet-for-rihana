@@ -26,9 +26,6 @@ const CAMERA_PITCH = THREE.MathUtils.degToRad(8);
 const MAX_TILT = THREE.MathUtils.degToRad(8);
 const KEY_LIGHT = new THREE.Vector3(-0.56, 0.72, 0.5).normalize();
 const SHADOW_SIZE = 1024;
-const LOOP_FROM = 16.5; // seconds: when the endless part begins
-const LOOP_GAP = 2.3;
-const BEAT_EVERY = 4.8;
 const CONTROLS_WIDTH = 170; // px kept free for the buttons, bottom right
 const SHADOW_LAYER = 1;
 
@@ -48,6 +45,7 @@ export class BinaryBouquetScene {
   onFrame: (info: FrameInfo) => void = () => {};
   onLayout: (layout: TextLayout) => void = () => {};
   onReady: () => void = () => {};
+  onTap: (across: number) => void = () => {}; // 0 left .. 1 right
 
   private renderer: THREE.WebGLRenderer;
   private pipeline: Pipeline;
@@ -495,14 +493,15 @@ export class BinaryBouquetScene {
       body.rotation.y = place.spin
         + (hero ? entrance - t * 0.035 : (1 - open) * -1.1) + 0.02 * Math.sin(t * 0.6 + i);
       // Later, a new pulse of code climbs one stem after another, for ever.
-      const again = t < LOOP_FROM ? -1 : (t - LOOP_FROM + (8 - i) * LOOP_GAP) % (8 * LOOP_GAP);
+      const wait = t - TIMELINE.loopStart - (i - 1) * TIMELINE.loopGap;
+      const again = wait < 0 ? -1 : wait % (8 * TIMELINE.loopGap);
       if (!hero && again >= 0) uniforms.uGlow.value += 0.55 * Math.exp(-(((again - 1.25) / 0.45) ** 2));
       this.shared.uBurst.value[i] = hero ? -1 : again >= 0 ? again - 1.1 : t - start - 0.25;
       this.shared.uFlow.value[i] = hero ? -9 : mix(-0.3, 1.25, again >= 0 ? again / 1.2 : (t - start + 0.75) / 0.9);
     });
 
     // Once the message is written, a heartbeat travels out from the middle rose.
-    const since = t < TIMELINE.heartAt ? 99 : (t - TIMELINE.heartAt) % BEAT_EVERY;
+    const since = t < TIMELINE.heartAt ? 99 : (t - TIMELINE.heartAt) % TIMELINE.heartbeat;
     this.shared.uBeat.value.w = since * 2.9;
     this.shared.uBeatGain.value = 0.9 * Math.max(0, 1 - since / 1.7);
 
@@ -621,6 +620,7 @@ export class BinaryBouquetScene {
   private ripple(x: number, y: number) {
     const oldest = this.ripples.reduce((a, b) => (b.z > a.z ? b : a));
     oldest.set((x - this.width / 2) * this.pixelRatio, (this.height / 2 - y) * this.pixelRatio, 0, 1);
+    this.onTap(x / this.width);
     this.lastRipple.set(x, y);
     this.held = 0;
   }
