@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { petalSurfaceGLSL } from '../geometry/roseGenerator';
 import { lightGLSL, petalShadeGLSL } from './light';
-import { driftMotionGLSL, stuffShadeGLSL } from './surfaceShader';
+import { clearanceGLSL, driftMotionGLSL, stuffShadeGLSL } from './surfaceShader';
 
 /**
  * Every character is one GPU point. The vertex shader lays it into the surface
@@ -218,11 +218,13 @@ export const bouquetGlyphVertex = /* glsl */ `
   uniform float uReveal;
   uniform float uFlow[9];
   uniform vec3 uCore, uMid, uOuter, uRim;
+  ${clearanceGLSL}
 
   void main() {
     int kind = int(aInfo.z + 0.5);
     float seed = aInfo.y;
     float show = smoothstep(aExtra.x * 0.7, aExtra.x * 0.7 + 0.3, uReveal);
+    if (show < 0.01 || clearance(position, aInfo.z) < 0.0) { hide(); return; }
     vec3 p = position;
     // Characters stream up from below and settle into place.
     float away = 1.0 - show;
@@ -232,7 +234,6 @@ export const bouquetGlyphVertex = /* glsl */ `
 
     vec3 view = (modelViewMatrix * vec4(p, 1.0)).xyz;
     vec3 n = normalize(normalMatrix * aNormal);
-    if (show < 0.01) { hide(); return; }
 
     Stuff s = shadeStuff(kind, n, view, aInfo.w, seed);
     float shine = twinkle(seed);

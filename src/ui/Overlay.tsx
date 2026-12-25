@@ -52,6 +52,7 @@ export default function Overlay() {
         status.current.textContent = `t=${time.toFixed(2)}s  roses=${opened}/9  glyphs=${points.toLocaleString('en-US')}  fps=${Math.round(fps)}`;
       }
     };
+    void live.start();
     return () => { live.dispose(); scene.current = null; };
   }, []);
 

@@ -3,12 +3,12 @@ import { PALETTE, TAG_TEXT, TIMELINE } from '../config';
 import {
   BOUNDS, COMPANIONS, HERO, TAG, WAIST_Y, generateBouquet, generateDrift, generateSparks, type RosePlacement,
 } from '../geometry/bouquetGenerator';
-import { generateRose, mix, type RoseGeometry } from '../geometry/roseGenerator';
+import { generateRose, mix, smooth, type RoseGeometry } from '../geometry/roseGenerator';
 import {
   bouquetGlyphVertex, createGlyphAtlas, driftGlyphVertex, glyphFragment, roseGlyphVertex, sparkVertex,
 } from '../shaders/glyphShader';
 import {
-  bouquetDepthVertex, bouquetSurfaceFragment, bouquetSurfaceVertex, depthFragment, driftSurfaceFragment,
+  bouquetDepthFragment, bouquetDepthVertex, bouquetSurfaceFragment, bouquetSurfaceVertex, depthFragment, driftSurfaceFragment,
   driftSurfaceVertex, roseDepthVertex, roseSurfaceFragment, roseSurfaceVertex,
 } from '../shaders/surfaceShader';
 import { TO_UV, bakeOcclusion, occlusionTarget, shadowTarget } from './occlusion';
@@ -123,6 +123,13 @@ export class BinaryBouquetScene {
       uCenters: {
         value: [HERO, ...COMPANIONS].map((r) => r.position.clone().addScaledVector(r.axis, 0.4 * r.scale)),
       },
+      uRoseAt: { value: [HERO, ...COMPANIONS].map(({ position: p }) => new THREE.Vector4(p.x, p.y, p.z, 1e-4)) },
+      uRoseUp: {
+        value: [HERO, ...COMPANIONS].map((r) => {
+          const a = r.axis.clone().normalize();
+          return new THREE.Vector4(a.x, a.y, a.z, 0);
+        }),
+      },
       uQuiet: { value: this.quiet },
     };
 
@@ -160,13 +167,13 @@ export class BinaryBouquetScene {
     }
     this.bake();
     this.resize();
-    void this.begin();
   }
 
   /** Compiles and warms everything first, so the opening seconds never stutter. */
-  private async begin() {
+  async start() {
     if (this.renderer.extensions.has('KHR_parallel_shader_compile')) {
-      await this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined);
+      const patience = new Promise((resolve) => setTimeout(resolve, 4000)); // some drivers never report back
+      await Promise.race([this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined), patience]);
     }
     if (this.disposed) return;
     this.draw(this.now());
@@ -227,7 +234,7 @@ export class BinaryBouquetScene {
 
   private addSurface(
     parent: THREE.Object3D, geometry: THREE.BufferGeometry, vertexShader: string, fragmentShader: string, uniforms: Uniforms,
-    depthVertex?: string,
+    depthVertex?: string, depthPixels = depthFragment,
   ) {
     const add = (material: THREE.ShaderMaterial, layer: number) => {
       const mesh = new THREE.Mesh(geometry, material);
@@ -238,7 +245,7 @@ export class BinaryBouquetScene {
     };
     if (depthVertex) {
       add(new THREE.ShaderMaterial({
-        vertexShader: depthVertex, fragmentShader: depthFragment, uniforms, side: THREE.DoubleSide, colorWrite: false,
+        vertexShader: depthVertex, fragmentShader: depthPixels, uniforms, side: THREE.DoubleSide, colorWrite: false,
       }), SHADOW_LAYER);
     }
     return add(new THREE.ShaderMaterial({ vertexShader, fragmentShader, uniforms, side: THREE.DoubleSide }), 0);
@@ -295,7 +302,8 @@ export class BinaryBouquetScene {
     const { surface, glyphs, count } = generateBouquet();
     const holder = new THREE.Group();
     holder.position.y = -WAIST_Y;
-    this.addSurface(holder, surface, bouquetSurfaceVertex, bouquetSurfaceFragment, this.bouquetUniforms, bouquetDepthVertex);
+    this.addSurface(
+      holder, surface, bouquetSurfaceVertex, bouquetSurfaceFragment, this.bouquetUniforms, bouquetDepthVertex, bouquetDepthFragment);
     this.addGlyphs(holder, glyphs, bouquetGlyphVertex, this.bouquetUniforms);
     const sparks = generateSparks(40);
     this.addGlyphs(holder, sparks.glyphs, sparkVertex, this.shared).renderOrder = 4;
@@ -479,7 +487,10 @@ export class BinaryBouquetScene {
       uniforms.uOpen.value = open * (0.985 + 0.015 * Math.sin(t * 0.8 + i * 2.3));
       uniforms.uGlow.value = lit * (1 - open) * 1.1;
       uniforms.uShade.value = place.shade * mix(0.5, 1, lit);
-      group.scale.setScalar(Math.max(1e-4, place.scale * mix(0.54, 1, open) * bud * breath));
+      const size = Math.max(1e-4, place.scale * mix(0.54, 1, open) * bud * breath);
+      group.scale.setScalar(size);
+      this.shared.uRoseAt.value[i].w = size;
+      this.shared.uRoseUp.value[i].w = smooth(0, 0.55, open); // the outer petals go first
       group.position.copy(place.position).y -= WAIST_Y;
       body.rotation.y = place.spin
         + (hero ? entrance - t * 0.035 : (1 - open) * -1.1) + 0.02 * Math.sin(t * 0.6 + i);

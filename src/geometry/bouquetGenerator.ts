@@ -34,6 +34,13 @@ export const COMPANIONS: RosePlacement[] = [
   { position: V(1.0, -1.2, 0.5), axis: V(0.28, 0.67, 0.68), scale: 0.74, spin: 0.9, shade: 0.97 },
 ];
 
+/** True inside an open rose: the CPU twin of clearance() in surfaceShader.ts. */
+const insideRose = (p: THREE.Vector3) => [HERO, ...COMPANIONS].some(({ position, axis, scale }) => {
+  const up = axis.clone().normalize(), d = p.clone().sub(position).divideScalar(scale);
+  const h = d.dot(up), r = d.addScaledVector(up, -h).length();
+  return r < 0.97 && h > 0.02 + 0.30 * r * r;
+});
+
 /** Triangle wave in -1..1: gives pleats a sharp crease instead of a ripple. */
 const pleat = (x: number) => 4 * Math.abs(x - Math.floor(x) - 0.5) - 1;
 
@@ -190,10 +197,10 @@ function addStems(b: SurfaceBuilder) {
 }
 
 function addLeaf(
-  b: SurfaceBuilder, base: THREE.Vector3, dir: THREE.Vector3, facing: THREE.Vector3,
+  b: SurfaceBuilder, from: THREE.Vector3, dir: THREE.Vector3, facing: THREE.Vector3,
   len: number, tone: number, delay: number,
 ) {
-  const d = dir.clone().normalize();
+  const base = from.clone(), d = dir.clone().normalize();
   const side = d.clone().cross(facing).normalize();
   const up = side.clone().cross(d).normalize();
   const TEETH = 7;
@@ -212,6 +219,9 @@ function addLeaf(
     tone: (_, v) => tone * mix(0.78, 1.16, v),
     delay: () => delay,
   };
+  // Leaves near a flower step back until they pass behind its petals.
+  const crosses = () => [0, 0.3, 0.6, 1].some((v) => [0, 0.5, 1].some((u) => insideRose(s.at(u, v))));
+  for (let i = 0; i < 9 && base.y > -1.3 && crosses(); i++) base.add(V(d.x * 0.03, d.y * 0.03, -0.12));
   b.mesh(s, 4, TEETH * 4);
   const rows = Math.round(len / 0.062);
   for (let r = 0; r < rows; r++) {

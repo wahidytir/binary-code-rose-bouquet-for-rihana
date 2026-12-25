@@ -144,6 +144,26 @@ export const stuffShadeGLSL = /* glsl */ `
   }
 `;
 
+/** Flowers push paper and leaves aside: nothing may show inside an open one. */
+export const clearanceGLSL = /* glsl */ `
+  uniform vec4 uRoseAt[9]; // base of each flower, and its size
+  uniform vec4 uRoseUp[9]; // the way it faces, and how far its outer petals are open
+  float clearance(vec3 p, float kind) {
+    if (kind == 2.0) return 1.0; // stems do reach the flowers
+    float free = 1.0;
+    for (int i = 0; i < 9; i++) {
+      vec3 d = (p - uRoseAt[i].xyz) / uRoseAt[i].w;
+      float open = uRoseUp[i].w, h = dot(d, uRoseUp[i].xyz);
+      float r = length(d - h * uRoseUp[i].xyz);
+      // A bowl whose floor follows the outer petals. Only the fine blossoms may float above it.
+      float inside = max(r - mix(0.30, 0.97, open), mix(0.10, 0.02 + 0.30 * r * r, open) - h);
+      if (kind == 3.0) inside = max(inside, h - mix(0.62, 0.84 - 0.42 * r * r, open));
+      free = min(free, inside);
+    }
+    return free;
+  }
+`;
+
 export const bouquetSurfaceVertex = /* glsl */ `
   attribute vec3 aNormal;
   attribute vec4 aInfo;    // size, seed, material, tone
@@ -153,8 +173,10 @@ export const bouquetSurfaceVertex = /* glsl */ `
   varying vec3 vView, vNormal;
   varying vec2 vPattern;
   varying vec4 vStuff;     // material, tone, reveal, stem index
-  varying float vClimb;
+  varying float vClimb, vClear;
+  ${clearanceGLSL}
   void main() {
+    vClear = clearance(position, aInfo.z);
     vPattern = aPattern;
     float show = smoothstep(aExtra.x * 0.7, aExtra.x * 0.7 + 0.3, uReveal);
     vStuff = vec4(aInfo.zw, show, aExtra.y);
@@ -175,8 +197,9 @@ export const bouquetSurfaceFragment = /* glsl */ `
   varying vec3 vView, vNormal;
   varying vec2 vPattern;
   varying vec4 vStuff;
-  varying float vClimb;
+  varying float vClimb, vClear;
   void main() {
+    if (vClear < 0.0) discard;
     int kind = int(vStuff.x + 0.5);
     // Condenses out of the dark, a fine grain at a time, as its characters land.
     float show = vStuff.z;
@@ -217,9 +240,21 @@ export const bouquetSurfaceFragment = /* glsl */ `
 `;
 
 export const bouquetDepthVertex = /* glsl */ `
+  attribute vec4 aInfo;
   uniform float uReveal;
+  varying float vClear;
+  ${clearanceGLSL}
   void main() {
+    vClear = clearance(position, aInfo.z);
     gl_Position = uReveal < 0.35 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+export const bouquetDepthFragment = /* glsl */ `
+  varying float vClear;
+  void main() {
+    if (vClear < 0.0) discard;
+    gl_FragColor = vec4(1.0);
   }
 `;
 
