@@ -31,7 +31,7 @@ export const petalSurfaceGLSL = /* glsl */ `
     float mood = petal.z - 0.5;
     float sepal = isSepal(petal);
     // Outer petals let go first, the heart follows.
-    float o = smoothstep((1.0 - layer) * 0.45, 0.55 + (1.0 - layer) * 0.45 - sepal * 0.2, open);
+    float o = smoothstep((1.0 - layer) * 0.36, 0.72 + (1.0 - layer) * 0.28 - sepal * 0.3, open);
 
     float cupLen = mix(0.56, 0.84, layer);
     float lipLen = mix(0.07, 0.23, smoothstep(0.0, 0.8, layer));
@@ -40,8 +40,8 @@ export const petalSurfaceGLSL = /* glsl */ `
     float a = mix(0.12, 1.46, pow(smoothstep(0.0, 1.0, layer), 0.85)) + mood * 0.16 * layer;
     float b = mix(-0.20, 0.98, pow(layer, 1.7)) + mood * 0.34 * layer;
     float c = b + mix(0.30, 1.70, smoothstep(0.08, 0.75, layer));
-    a = mix(a, 1.95, sepal);
-    b = mix(b, 3.30, sepal);
+    a = mix(a, 1.80, sepal);
+    b = mix(b, 2.70, sepal);
     // Headings in the bud: every petal closes over the one inside it.
     a = mix(mix(0.80, 1.22, layer), a, o);
     b = mix(mix(-0.62, -0.98, layer), b, o);

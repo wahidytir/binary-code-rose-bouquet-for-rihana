@@ -18,7 +18,6 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const span = (t: number, a: number, b: number) => clamp01((t - a) / (b - a));
 const easeInOutCubic = (x: number) => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2);
 const easeOutCubic = (x: number) => 1 - (1 - x) ** 3;
-const easeInOutQuint = (x: number) => (x < 0.5 ? 16 * x ** 5 : 1 - (-2 * x + 2) ** 5 / 2);
 
 const FOV = 26;
 const HALF_TAN = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
@@ -119,7 +118,7 @@ export class BinaryBouquetScene {
       uFlow: { value: new Array(9).fill(-9) },
       uBurst: { value: new Array(9).fill(-1) },
       uCenters: {
-        value: [HERO, ...COMPANIONS].map((r) => r.position.clone().addScaledVector(r.axis, 0.4 * r.scale)),
+        value: [HERO, ...COMPANIONS].map((r) => r.position.clone().addScaledVector(r.axis, 0.2 * r.scale)),
       },
       uRoseAt: { value: [HERO, ...COMPANIONS].map(({ position: p }) => new THREE.Vector4(p.x, p.y, p.z, 1e-4)) },
       uRoseUp: {
@@ -129,6 +128,7 @@ export class BinaryBouquetScene {
         }),
       },
       uQuiet: { value: this.quiet },
+      uTagAt: { value: new THREE.Vector3() },
     };
 
     this.aura = this.buildAura();
@@ -478,7 +478,8 @@ export class BinaryBouquetScene {
       const hero = i === 0;
       const p = hero ? 1 : span(t, start, start + TIMELINE.bloomLength);
       const bud = hero ? 1 : easeOutCubic(span(t, 1.75 + i * 0.05, 2.5 + i * 0.05));
-      const open = hero ? 1 : easeInOutQuint(span(p, 0.08, 1)) * 0.35 + easeInOutCubic(span(p, 0.10, 1)) * 0.65;
+      const unroll = span(p, 0.06, 1);
+      const open = hero ? 1 : mix(unroll, easeInOutCubic(unroll), 0.3); // steady, with soft ends
       const lit = hero ? 1 : easeOutCubic(span(p, 0, 0.16));
       group.visible = bud > 0;
       const breath = 1 + 0.008 * Math.sin(t * 1.1 + i * 1.9);
@@ -488,7 +489,7 @@ export class BinaryBouquetScene {
       const size = Math.max(1e-4, place.scale * mix(0.54, 1, open) * bud * breath);
       group.scale.setScalar(size);
       this.shared.uRoseAt.value[i].w = size;
-      this.shared.uRoseUp.value[i].w = smooth(0, 0.55, open); // the outer petals go first
+      this.shared.uRoseUp.value[i].w = smooth(0, 0.72, open); // the outer petals go first
       group.position.copy(place.position).y -= WAIST_Y;
       body.rotation.y = place.spin
         + (hero ? entrance - t * 0.035 : (1 - open) * -1.1) + 0.02 * Math.sin(t * 0.6 + i);
@@ -560,6 +561,7 @@ export class BinaryBouquetScene {
 
   private tick = (ms: number) => {
     this.raf = requestAnimationFrame(this.tick);
+    if (ms - this.last < 9.2) return; // on 120 Hz screens every other frame is plenty, and keeps the phone cool
     const raw = this.last ? (ms - this.last) / 1000 : 1 / 60;
     this.last = ms;
     const dt = Math.min(raw, 0.1); // a hidden tab pauses instead of skipping ahead
@@ -615,6 +617,7 @@ export class BinaryBouquetScene {
     const beat = this.shared.uBeat.value as THREE.Vector4;
     const heart = this.roses[0].group.getWorldPosition(new THREE.Vector3()).applyMatrix4(this.camera.matrixWorldInverse);
     beat.set(heart.x, heart.y, heart.z, beat.w);
+    this.tag.children[0].getWorldPosition(this.shared.uTagAt.value);
   }
 
   private ripple(x: number, y: number) {

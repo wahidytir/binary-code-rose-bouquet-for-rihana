@@ -360,8 +360,8 @@ export function generateSparks(perRose: number) {
   const spark: number[] = [], seed: number[] = [];
   for (let rose = 1; rose < 9; rose++) {
     for (let i = 0; i < perRose; i++) {
-      const a = (i / perRose) * TAU + rand() * 0.6, y = 0.1 + rand() * 0.9;
-      spark.push(Math.cos(a) * 0.8, y * 0.75, 0.25 + rand() * 0.7, rose);
+      const a = (i / perRose) * TAU + rand() * 0.6, y = 0.25 + 0.75 * Math.sin(a);
+      spark.push(Math.cos(a) * 0.9, y * 0.85, 0.25 + rand() * 0.7, rose);
       seed.push(rand() * 97);
     }
   }

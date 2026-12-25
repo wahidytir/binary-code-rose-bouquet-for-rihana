@@ -202,7 +202,7 @@ export const roseGlyphVertex = /* glsl */ `
 
     view += normalize(n * sign(dot(n, -view))) * touched * heart * 0.07;
     inlay(view, n, size * (1.0 + lip * 0.10 + touched * heart * 0.60), 0.30);
-    vInk = vec4(ink * (1.0 + 0.10 * uPulse) * (1.0 + uGlow * 0.6), room);
+    vInk = vec4(ink * (1.0 + 0.10 * uPulse) * (1.0 + uGlow * 0.6 * (1.0 - sepal)), room);
     vTile = vec4(s.color * 0.26, 0.50 * room);
     vGlyph.x = character(seed, touched);
   }
@@ -296,7 +296,7 @@ export const sparkVertex = /* glsl */ `
     float age = uBurst[rose] / mix(1.1, 2.0, hash(aSeed));
     if (age <= 0.0 || age >= 1.0) { hide(); return; }
     float out_ = 1.0 - pow(1.0 - age, 3.0);
-    vec3 p = uCenters[rose] + aSpark.xyz * (0.30 + out_ * mix(0.35, 1.15, hash(aSeed * 3.0)));
+    vec3 p = uCenters[rose] + aSpark.xyz * (0.16 + out_ * mix(0.40, 1.20, hash(aSeed * 3.0)));
     p.y += out_ * 0.12 - age * age * 0.38;
     p.x += sin(age * 5.0 + aSeed) * 0.05;
     vec3 view = (modelViewMatrix * vec4(p, 1.0)).xyz;

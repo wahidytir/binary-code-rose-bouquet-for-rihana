@@ -268,6 +268,7 @@ export const driftMotionGLSL = /* glsl */ `
   uniform vec3 uField;     // half extents of the volume they fall through
   uniform vec3 uFieldCenter;
   uniform vec4 uQuiet[2];  // text lines, as clip-space ellipses: centre, radii
+  uniform vec3 uTagAt;     // middle of the name tag
   uniform float uSoft;     // 0 in focus, 1 blurred by its distance from the lens
 
   vec3 leafShape(vec2 g) {
@@ -300,6 +301,14 @@ export const driftMotionGLSL = /* glsl */ `
     for (int i = 0; i < 2; i++) {
       fade *= smoothstep(0.9, 1.3, length((clip.xy / clip.w - uQuiet[i].xy) / uQuiet[i].zw));
     }
+    // And they always pass behind the tag, never across the name. Moving along
+    // the line of sight changes their depth, but not their place on screen.
+    vec3 ray = center - cameraPosition, toTag = uTagAt - cameraPosition;
+    float far = length(ray);
+    ray /= far;
+    float along = dot(toTag, ray), miss = length(toTag - ray * along);
+    center += ray * max(along + 0.3 - far, 0.0) * (1.0 - smoothstep(0.85, 1.2, miss));
+
     float flip = t * aMotion.z * 1.37 + aMotion.w * 3.0;
     flip = mix(flip, 0.6 * sin(flip), uSoft); // a blurred petal never turns edge-on
     mat3 rot = tumble(t * aMotion.z + aMotion.w * 6.28 + cos(swing) * 0.5, flip);

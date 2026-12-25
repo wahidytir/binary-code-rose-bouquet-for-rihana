@@ -87,7 +87,7 @@ export const petalShadeGLSL = /* glsl */ `
     c += uCore * through * 0.60 * uShade;
     c += mix(uMid, uOuter, 0.25) * s.sheen * 0.34;
     c = mix(c, uGreen * (0.12 + 1.15 * s.light + 0.3 * s.sheen), sepal);
-    s.color = c * (1.0 + 0.16 * uPulse) * (1.0 + uGlow * 0.55);
+    s.color = c * (1.0 + 0.16 * uPulse) * (1.0 + uGlow * 0.55 * (1.0 - sepal)); // green stays green
     return s;
   }
 `;
