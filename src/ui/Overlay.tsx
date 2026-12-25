@@ -22,11 +22,13 @@ export default function Overlay() {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    const arrived = () => document.getElementById('loader')?.classList.add('done');
     let live: BinaryBouquetScene;
     try {
       live = new BinaryBouquetScene(canvas.current!);
     } catch (err) {
       console.error(err);
+      arrived();
       setFailed(true);
       setTyped(LETTERS.length);
       setHeart(true);
@@ -37,9 +39,11 @@ export default function Overlay() {
       if (top.current) top.current.style.top = `${topY.toFixed(1)}px`;
       if (bottom.current) bottom.current.style.top = `${bottomY.toFixed(1)}px`;
     };
-    live.onFrame = ({ time, fps, points, opened }) => {
+    live.onReady = arrived;
+    live.onFrame = ({ time, fade, fps, points, opened }) => {
       const show = clamp01((time - 1.5) / 1);
-      if (top.current) top.current.style.opacity = String(show * show * (3 - 2 * show));
+      if (top.current) top.current.style.opacity = String(show * show * (3 - 2 * show) * fade);
+      if (bottom.current) bottom.current.style.opacity = String(fade);
       const { typeStart, typeEnd, heartAt } = TIMELINE;
       setTyped(time < typeStart - 0.4 ? -1
         : Math.round(clamp01((time - typeStart) / (typeEnd - typeStart)) * LETTERS.length));

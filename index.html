@@ -10,10 +10,18 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;700&display=swap" rel="stylesheet" />
-    <style>html,body{margin:0;background:#000}</style>
+    <style>
+      html, body { margin: 0; background: #000; }
+      /* A lone cursor, seen only when loading takes a moment. */
+      #loader { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; transition: opacity 0.4s, visibility 0s 0.4s; }
+      #loader.done { opacity: 0; visibility: hidden; }
+      #loader i { width: 2px; height: 24px; background: #eae2e4; opacity: 0; animation: wait 1s 0.5s infinite; }
+      @keyframes wait { 0%, 50% { opacity: 0.8; } 50.01%, 100% { opacity: 0; } }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="loader" aria-hidden="true"><i></i></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

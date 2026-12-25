@@ -1,12 +1,13 @@
 import * as THREE from 'three';
+import { petalSurfaceGLSL } from '../geometry/roseGenerator';
+import { lightGLSL, petalShadeGLSL } from './light';
+import { driftMotionGLSL, stuffShadeGLSL } from './surfaceShader';
 
 /**
- * Every particle is an opaque, depth-tested tile: a dark tinted backing with a
- * bright glyph on top. Opaque tiles make the flowers occlude themselves, which
- * is what gives the folds their depth, and it needs no per-frame sorting.
+ * Every character is one GPU point. The vertex shader lays it into the surface
+ * it belongs to: upright on screen, foreshortened with the petal, lit by the
+ * same light, and with its true depth at every pixel.
  */
-
-export const GLYPH = { ZERO: 0, ONE: 1, DOT: 2, HEART: 3 } as const;
 
 const CELL = 128;
 const COLS = 4;
@@ -20,7 +21,7 @@ export function createGlyphAtlas(renderer: THREE.WebGLRenderer): THREE.CanvasTex
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#fff';
-  ctx.font = `700 ${CELL * 0.98}px "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace`;
+  ctx.font = `700 ${CELL * 1.12}px "JetBrains Mono", "IBM Plex Mono", ui-monospace, Menlo, monospace`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   for (const [i, ch] of ['0', '1'].entries()) {
@@ -32,7 +33,7 @@ export function createGlyphAtlas(renderer: THREE.WebGLRenderer): THREE.CanvasTex
   ctx.arc(CELL * 2.5, CELL / 2, CELL * 0.17, 0, Math.PI * 2);
   ctx.fill();
   // The heart is a path, because fonts may substitute a colour emoji.
-  const [hx, hy, s] = [CELL * 3.5, CELL * 0.52, CELL * 0.36];
+  const [hx, hy, s] = [CELL * 3.5, CELL * 0.54, CELL * 0.38];
   ctx.beginPath();
   ctx.moveTo(hx, hy + s);
   ctx.bezierCurveTo(hx - s * 2, hy - s * 0.2, hx - s * 0.9, hy - s * 1.5, hx, hy - s * 0.4);
@@ -49,28 +50,30 @@ export function createGlyphAtlas(renderer: THREE.WebGLRenderer): THREE.CanvasTex
   return tex;
 }
 
-const vertexCommon = /* glsl */ `
-  precision highp float;
-  uniform float uTime;
+const glyphVertexGLSL = /* glsl */ `
   uniform float uPixelScale;   // device px per world unit at distance 1
-  uniform float uPulse;        // romantic luminance swell, 0..1
-  uniform vec3  uKey;          // key light, view space
+  uniform float uUnit;         // device px per world unit at the bouquet
+  uniform vec4  uTouch[3];     // ripples: px from screen centre, age, strength
 
-  varying vec3  vInk;
-  varying vec3  vTile;
-  varying float vGlyph;
-  varying float vLod;
-  varying float vBacked;       // 1 = tile behind glyph, 0 = bare glyph
+  varying vec4 vPlane;         // sprite to character coordinates
+  varying vec3 vDepth;         // depth at the centre, and along both axes
+  varying vec4 vInk;
+  varying vec4 vTile;
+  varying vec2 vGlyph;         // character, mip level
 
-  float hash(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+  // As a ripple passes, some characters turn into hearts for a moment.
+  float becomesHeart(float seed, float touched) {
+    return step(0.16, touched) * step(0.68, hash(seed * 8.1));
+  }
 
   // About 7% of the characters flip, each on its own slow clock.
-  float binaryGlyph(float seed) {
+  float character(float seed, float touched) {
     float flips = step(0.93, hash(seed * 1.7 + 3.1));
     float tick = floor(uTime * mix(0.35, 0.9, hash(seed + 9.0)) + seed * 13.0);
     float bit = step(0.5, hash(seed * 3.3 + flips * tick * 0.618));
-    float dot_ = step(0.965, hash(seed * 5.9 + 1.0));
-    return mix(bit, 2.0, dot_);
+    bit = abs(bit - step(0.10, touched) * step(0.5, hash(seed * 6.1)));
+    float code = mix(bit, 2.0, step(0.972, hash(seed * 5.9 + 1.0)));
+    return mix(code, 3.0, becomesHeart(seed, touched));
   }
 
   float twinkle(float seed) {
@@ -78,217 +81,228 @@ const vertexCommon = /* glsl */ `
     return step(0.9, hash(seed * 2.3)) * smoothstep(0.55, 1.0, wave);
   }
 
-  void place(vec3 viewPos, float size) {
-    gl_Position = projectionMatrix * vec4(viewPos, 1.0);
-    gl_PointSize = max(size * uPixelScale / max(-viewPos.z, 0.1), 0.0);
-    // GPUs round tiny points up to a pixel, so park the hidden ones off-screen.
-    if (gl_PointSize < 0.6) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vLod = clamp(log2(${CELL}.0 / max(gl_PointSize, 1.0)) - 0.65, 0.0, 5.0);
+  // Rings spreading from each touch, 0..1 at the crest.
+  float ripple(vec3 p) {
+    vec2 at = p.xy / -p.z * uPixelScale;
+    float sum = 0.0;
+    for (int i = 0; i < 3; i++) {
+      float x = (distance(at, uTouch[i].xy) / uUnit - uTouch[i].z * 2.4) / 0.22;
+      sum += uTouch[i].w * exp(-x * x - uTouch[i].z * 1.35);
+    }
+    return min(sum, 1.0);
   }
 
-  struct Light { float key; float rim; float spec; };
-  Light shade(vec3 n, vec3 viewPos) {
-    vec3 v = normalize(-viewPos);
-    if (dot(n, v) < 0.0) n = -n;
-    Light l;
-    float k = dot(n, uKey);
-    l.key = clamp(k * 0.72 + 0.28, 0.0, 1.0);
-    l.rim = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
-    l.spec = pow(clamp(dot(n, normalize(uKey + v)), 0.0, 1.0), 28.0);
-    return l;
+  float depthOf(vec3 p) {
+    vec4 c = projectionMatrix * vec4(p, 1.0);
+    return c.z / c.w * 0.5 + 0.5;
+  }
+
+  void hide() { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 1.0; }
+
+  // Seen edge-on, rows pile up on each other. Fade every other character there,
+  // in a checkerboard, so the ones that remain have room to be read.
+  float thin(vec3 p, vec3 n, vec2 place) {
+    float even = mod(place.x + place.y, 2.0);
+    return max(even, smoothstep(0.14, 0.34, abs(dot(n, normalize(p)))));
+  }
+
+  // 'lean' lifts the character off grazing surfaces so it stays readable.
+  void inlay(vec3 p, vec3 n, float size, float lean) {
+    vec3 V = normalize(-p);
+    if (dot(n, V) < 0.0) n = -n;
+    n = normalize(n + V * lean);
+    vec3 up = normalize(vec3(0.0, max(n.z, 0.08), -n.y)); // vertical on screen
+    vec3 right = normalize(cross(up, n));
+    float k = uPixelScale / -p.z;
+    vec2 eye = p.xy / -p.z;
+    vec2 a = (right.xy + eye * right.z) * size * k;
+    vec2 b = (up.xy + eye * up.z) * size * k;
+    float det = a.x * b.y - a.y * b.x;
+    float px = max(abs(a.x) + abs(b.x), abs(a.y) + abs(b.y)) + 1.0;
+    if (px < 1.6 || det < 0.5) { hide(); return; }
+
+    p += V * size * 0.30;
+    gl_Position = projectionMatrix * vec4(p, 1.0);
+    gl_PointSize = px;
+    vPlane = vec4(b.y, -b.x, -a.y, a.x) * px / det;
+    vDepth.x = depthOf(p);
+    vDepth.yz = vec2(depthOf(p + right * size), depthOf(p + up * size)) - vDepth.x;
+    vGlyph.y = clamp(log2(${CELL}.0 / sqrt(det)) - 0.75, 0.0, 5.0);
   }
 `;
 
 export const glyphFragment = /* glsl */ `
-  precision highp float;
   uniform sampler2D uAtlas;
-  varying vec3  vInk;
-  varying vec3  vTile;
-  varying float vGlyph;
-  varying float vLod;
-  varying float vBacked;
+  varying vec4 vPlane;
+  varying vec3 vDepth;
+  varying vec4 vInk;
+  varying vec4 vTile;
+  varying vec2 vGlyph;
 
   void main() {
-    vec2 p = gl_PointCoord;
-    vec2 uv = vec2((clamp(p.x, 0.02, 0.98) + floor(vGlyph + 0.5)) / ${COLS}.0, p.y);
-    float ink = textureLod(uAtlas, uv, vLod).r;
-    if (vBacked < 0.5) {
-      if (ink < 0.3) discard;
-      gl_FragColor = vec4(vInk * smoothstep(0.1, 0.7, ink), 1.0);
-      return;
-    }
-    if (abs(p.x - 0.5) > 0.43) discard;
-    gl_FragColor = vec4(mix(vTile, vInk, smoothstep(0.02, 0.85, ink)), 1.0);
+    vec2 q = vec2(gl_PointCoord.x - 0.5, 0.5 - gl_PointCoord.y);
+    vec2 cell = vec2(dot(vPlane.xy, q), dot(vPlane.zw, q)); // -0.5..0.5 across the character
+    vec2 edge = abs(cell);
+    if (max(edge.x, edge.y) > 0.5) discard;
+    vec2 uv = vec2((cell.x + 0.5 + floor(vGlyph.x + 0.5)) / ${COLS}.0, 0.5 - cell.y);
+    float ink = smoothstep(0.06, 0.72, textureLod(uAtlas, uv, vGlyph.y).r) * vInk.a;
+    // A soft dark plate behind each digit keeps it crisp against the petal.
+    float plate = vTile.a * smoothstep(0.5, 0.30, edge.x) * smoothstep(0.5, 0.40, edge.y) * (1.0 - ink);
+    float alpha = ink + plate;
+    if (alpha < 0.012) discard;
+    gl_FragDepth = vDepth.x + dot(vDepth.yz, cell);
+    gl_FragColor = vec4(vInk.rgb * ink + vTile.rgb * plate, alpha);
   }
 `;
 
-/** Rose petals. `petalSurface` comes from roseGenerator so CPU and GPU agree. */
-export const roseVertex = (petalSurface: string) => /* glsl */ `
-  ${vertexCommon}
-  attribute vec4 aPetal;   // angle, layer (0 heart .. 1 outer), seed, length jitter
+export const roseGlyphVertex = /* glsl */ `
+  ${lightGLSL}
+  ${petalShadeGLSL}
+  ${glyphVertexGLSL}
+  attribute vec4 aPetal;   // angle, layer, personality, length
   attribute vec4 aGrid;    // u, v, du, dv
-  attribute float aSeed;
-
-  uniform float uOpen;     // 0 tight bud .. 1 full bloom
-  uniform float uGlow;     // ember glow while budding
+  attribute vec2 aMeta;    // seed, petal index
   uniform float uSeedShift;
-  uniform float uShade;    // roses deeper in the dome sit in shadow
-  uniform vec3 uShadow, uCore, uMid, uOuter, uRim;
-
-  ${petalSurface}
+  ${petalSurfaceGLSL}
 
   void main() {
-    float seed = aSeed + uSeedShift;
+    float seed = aMeta.x + uSeedShift;
     float u = aGrid.x, v = aGrid.y, layer = aPetal.y;
-    vec3 p  = petalSurface(u, v, aPetal, uOpen, uSeedShift);
-    vec3 pu = petalSurface(u + 0.02, v, aPetal, uOpen, uSeedShift) - p;
-    vec3 pv = petalSurface(u, v - 0.02, aPetal, uOpen, uSeedShift) - p;
-    vec3 n = normalize(normalMatrix * cross(pu, pv) + vec3(0.0, 0.0, 1e-5));
+    vec3 p = petalSurface(u, v, aPetal, uOpen, uSeedShift);
+    vec2 stretch;
+    vec3 n = petalNormal(u, v, aPetal, uOpen, uSeedShift, p, stretch);
+    n = normalize(normalMatrix * n * 1e3 + vec3(0.0, 0.0, 1e-5));
+    vec3 view = (modelViewMatrix * vec4(p, 1.0)).xyz;
+    float world = length(modelViewMatrix[0].xyz);
+    vec2 gap = stretch * aGrid.zw;
+    float size = clamp(sqrt(gap.x * gap.y), 0.010, 0.085) * world * 1.10;
 
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
-    float worldScale = length(modelViewMatrix[0].xyz);
-    float stepU = length(pu) / 0.02 * aGrid.z;
-    float stepV = length(pv) / 0.02 * aGrid.w;
-    float size = clamp(max(stepU * 1.12, stepV), 0.012, 0.09) * worldScale * 1.14;
+    vec2 occlusion = textureLod(uOcclusion, occlusionUv(aMeta.y, u, v), 0.0).rg;
+    float sepal = isSepal(aPetal);
+    Velvet s = shadePetal(n, view, occlusion, layer, v, aPetal.z, sepal, seed);
 
-    float edge = max(smoothstep(0.90, 0.995, v), smoothstep(0.9, 1.0, abs(u)) * smoothstep(0.55, 0.9, v) * 0.75);
-    mv.xyz += normalize(-mv.xyz) * edge * 0.022 * worldScale;
-    place(mv.xyz, size * (1.0 + edge * 0.06));
+    // The last row of characters runs along the very edge and catches the light.
+    float last = step(0.98, v);
+    float lip = max(last, smoothstep(0.90, 0.99, abs(u)) * smoothstep(0.55, 0.95, v) * 0.6);
+    lip *= mix(0.45, 1.0, smoothstep(0.05, 0.55, layer)) * mix(0.35, 1.0, uOpen);
+    float blush = smoothstep(0.62, 0.97, v) * smoothstep(0.1, 0.7, layer);
+    float room = max(thin(view, n, floor(aGrid.xy / aGrid.zw + 0.25)), last);
+    float touched = ripple(view);
+    float shine = twinkle(seed);
 
-    Light l = shade(n, mv.xyz);
-    // Which face are we looking at? The inside of a petal lives in the fold.
-    vec3 axisOut = normalize(normalMatrix * vec3(p.x, 0.0, p.z) + vec3(0.0, 0.0, 1e-5));
-    float inside = smoothstep(-0.25, 0.7, -dot(axisOut, normalize(-mv.xyz)));
+    float lit = clamp(s.light, 0.0, 1.2);
+    vec3 ink = s.color * 1.22 + uMid * (0.03 + 0.10 * lit + 0.22 * s.sheen);
+    ink = mix(ink, uOuter * (0.35 + 0.65 * lit), blush * 0.55 * smoothstep(0.15, 0.9, lit));
+    ink = mix(ink, uRim * (0.60 + 0.40 * lit), lip * (0.25 + 0.70 * smoothstep(0.05, 0.8, lit)));
+    ink = mix(ink, s.color * 1.5 + uGreen * 0.1, sepal);
+    ink = mix(ink, uRim, shine * 0.55 * smoothstep(0.1, 0.5, lit));
+    ink += s.color * heartbeat(view) * 0.35;
+    float heart = becomesHeart(seed, touched);
+    ink = mix(ink, uRim * 1.05, touched * mix(0.28, 0.95, heart));
 
-    float fold = smoothstep(mix(0.64, 0.34, layer), mix(1.0, 0.94, layer), v);
-    fold = mix(1.0, fold, mix(0.55, 0.96, uOpen));
-    float light = (0.12 + 1.0 * l.key) * mix(0.05, 1.08, fold);
-    light *= mix(1.0, mix(0.42, 0.74, layer), inside * uOpen);
-
-    // Smouldering heart, paler outer petals.
-    float tone = smoothstep(0.30, 1.0, layer) * smoothstep(0.25, 1.0, v) * mix(0.15, 1.0, uOpen);
-    vec3 base = mix(uCore, uMid, smoothstep(0.05, 0.95, tone) * 0.72);
-    base = mix(base, uOuter, smoothstep(0.72, 1.05, tone) * 0.26);
-    // The heart is lit from within, so it smoulders instead of going black.
-    float ember = (1.0 - smoothstep(0.10, 0.50, layer)) * smoothstep(0.62, 1.0, v) * uOpen;
-    light = max(light, ember * (0.62 + 0.38 * l.key));
-    vec3 col = mix(uShadow * 0.42, base, clamp(light, 0.0, 1.0));
-    col = mix(col, uMid, l.rim * 0.35 * fold);
-
-    float lip = edge * mix(0.30, 1.0, smoothstep(0.12, 0.7, layer)) * mix(0.35, 1.0, uOpen) * mix(0.45, 1.0, clamp(light, 0.0, 1.0));
-    vec3 ink = mix(col * 1.12 + uOuter * (0.05 + 0.17 * light) + uCore * ember * 0.22, uRim, lip * (0.44 + 0.52 * l.key));
-    ink = mix(ink, uRim, twinkle(seed) * 0.45 * fold);
-
-    float lift = (1.0 + 0.24 * uPulse) * uShade;
-    vInk = (ink * lift) * (1.0 + uGlow * 0.55);
-    vTile = col * mix(0.50 + 0.26 * ember, 0.68, lip) * lift * (1.0 + uGlow * 0.7);
-    vGlyph = binaryGlyph(seed);
-    vBacked = 1.0;
+    view += normalize(n * sign(dot(n, -view))) * touched * heart * 0.07;
+    inlay(view, n, size * (1.0 + lip * 0.10 + touched * heart * 0.60), 0.30);
+    vInk = vec4(ink * (1.0 + 0.10 * uPulse) * (1.0 + uGlow * 0.6), room);
+    vTile = vec4(s.color * 0.26, 0.50 * room);
+    vGlyph.x = character(seed, touched);
   }
 `;
 
-/** Stems, leaves, baby's breath, paper and ribbon: static shape, live light. */
-export const bouquetVertex = /* glsl */ `
-  ${vertexCommon}
+export const bouquetGlyphVertex = /* glsl */ `
+  ${lightGLSL}
+  ${stuffShadeGLSL}
+  ${glyphVertexGLSL}
   attribute vec3 aNormal;
   attribute vec4 aInfo;    // size, seed, material, tone
-  attribute float aDelay;  // when it materialises, 0..1
-
+  attribute vec3 aExtra;   // when it materialises, stem index, distance up the stem
   uniform float uReveal;
-  uniform vec3 uLo[4];     // 0 paper, 1 ribbon, 2 green, 3 baby's breath
-  uniform vec3 uMidTone[4];
-  uniform vec3 uHi[4];
+  uniform float uFlow[9];
+  uniform vec3 uCore, uMid, uOuter, uRim;
 
   void main() {
     int kind = int(aInfo.z + 0.5);
     float seed = aInfo.y;
-    float show = smoothstep(aDelay * 0.7, aDelay * 0.7 + 0.3, uReveal);
+    float show = smoothstep(aExtra.x * 0.7, aExtra.x * 0.7 + 0.3, uReveal);
     vec3 p = position;
-    // Characters settle into place from slightly further out.
-    p.xz *= 1.0 + (1.0 - show) * 0.16;
-    p.y -= (1.0 - show) * 0.25;
+    // Characters stream up from below and settle into place.
+    float away = 1.0 - show;
+    p.xz *= 1.0 + away * away * 0.35;
+    p.y -= away * away * (0.5 + hash(seed) * 0.9);
     if (kind == 3) p.x += sin(uTime * 0.9 + position.y * 2.0 + seed) * 0.012;
 
-    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vec3 view = (modelViewMatrix * vec4(p, 1.0)).xyz;
     vec3 n = normalize(normalMatrix * aNormal);
-    place(mv.xyz, aInfo.x * show);
+    if (show < 0.01) { hide(); return; }
 
-    Light l = shade(n, mv.xyz);
-    float tw = twinkle(seed);
-    float light = clamp((0.04 + 0.90 * l.key) * aInfo.w, 0.0, 1.0);
-    vec3 col = light < 0.55
-      ? mix(uLo[kind] * 0.42, uMidTone[kind], light / 0.55)
-      : mix(uMidTone[kind], uHi[kind], (light - 0.55) / 0.45);
-    float gloss = kind == 1 ? 0.5 : (kind == 0 ? 0.12 : 0.05);
-    vec3 ink = col + uHi[kind] * (l.spec * gloss + tw * (kind == 1 ? 0.45 : 0.22) + l.rim * 0.10);
-    float lift = (1.0 + 0.16 * uPulse);
-    float strength = kind == 0 ? 0.88 : (kind == 1 ? 0.98 : (kind == 3 ? 0.8 : 1.0));
-    vInk = ink * lift * strength;
-    vTile = col * (kind == 2 ? 0.36 : (kind == 1 ? 0.27 : 0.21)) * lift;
-    vGlyph = kind == 3 && aInfo.w > 0.9 ? 2.0 : binaryGlyph(seed);
-    vBacked = kind == 3 ? 0.0 : 1.0;
-  }
-`;
-
-/** Loose petals tumbling through the foreground and background. */
-export const driftVertex = /* glsl */ `
-  ${vertexCommon}
-  attribute vec4 aOrigin;  // x, y, z in 0..1, scale
-  attribute vec4 aMotion;  // fall speed, sway, spin, phase
-  attribute vec3 aLocal;   // position on the little petal
-  attribute float aSeed;
-  uniform vec3 uField;     // half extents of the volume they fall through
-  uniform vec3 uFieldCenter;
-  uniform float uSoft;     // 1 = out-of-focus background layer
-  uniform vec4 uQuiet[2];  // text lines, as clip-space ellipses: centre, radii
-  uniform vec3 uCore, uMid, uOuter, uRim;
-  varying float vAlpha;
-
-  mat3 tumble(float a, float b) {
-    float ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b);
-    return mat3(ca, sa, 0.0, -sa, ca, 0.0, 0.0, 0.0, 1.0)
-         * mat3(1.0, 0.0, 0.0, 0.0, cb, sb, 0.0, -sb, cb);
-  }
-
-  void main() {
-    float t = uTime + aMotion.w * 37.0;
-    vec3 c;
-    c.y = 1.0 - 2.0 * fract(aOrigin.y + t * aMotion.x);
-    c.x = 2.0 * fract(aOrigin.x + t * aMotion.x * 0.42) - 1.0;
-    c.z = aOrigin.z * 2.0 - 1.0;
-    float fade = smoothstep(1.0, 0.86, abs(c.y)) * smoothstep(1.0, 0.9, abs(c.x));
-    vec3 center = uFieldCenter + c * uField;
-    center.x += sin(t * 0.7 + aMotion.w * 6.0) * aMotion.y;
-    // Petals dissolve as they pass a line of text, so the words stay clean.
-    vec4 clip = projectionMatrix * modelViewMatrix * vec4(center, 1.0);
-    for (int i = 0; i < 2; i++) {
-      fade *= smoothstep(0.9, 1.3, length((clip.xy / clip.w - uQuiet[i].xy) / uQuiet[i].zw));
+    Stuff s = shadeStuff(kind, n, view, aInfo.w, seed);
+    float shine = twinkle(seed);
+    float touched = ripple(view);
+    float gain = kind == 0 ? 0.92 : (kind == 1 ? 1.10 : (kind == 3 ? 0.92 : (kind == 2 ? 1.25 : 1.05)));
+    vec3 ink = s.color * gain + uHi[kind] * (s.spec * (kind == 1 ? 0.42 : 0.14) + shine * (kind == 1 ? 0.50 : 0.24));
+    if (aExtra.y > -0.5) {
+      float x = (aExtra.z - uFlow[int(aExtra.y + 0.5)]) / 0.10;
+      ink = mix(ink, uRim, clamp(exp(-x * x) * 1.2, 0.0, 1.0));
     }
-    mat3 rot = tumble(t * aMotion.z + aMotion.w * 6.28, t * aMotion.z * 1.37 + aMotion.w * 3.0);
-    vec3 local = rot * aLocal * aOrigin.w;
-    vec3 n = normalize(normalMatrix * (rot * normalize(vec3(-aLocal.x, 0.35, 1.0))));
-    vec4 mv = modelViewMatrix * vec4(center + local, 1.0);
+    float heart = becomesHeart(seed, touched);
+    ink = mix(ink, uRim, touched * mix(0.28, 0.95, heart));
+    ink = mix(uRim, ink, smoothstep(0.55, 1.0, show)); // arrives white-hot, cools to its colour
+    float room = kind == 3 ? 1.0 : thin(view, n, vec2(floor(hash(seed * 4.7) * 2.0), 0.0));
 
-    place(mv.xyz, aOrigin.w * mix(0.40, 0.95, uSoft) * step(0.002, fade));
-    Light l = shade(n, mv.xyz);
-    float light = 0.25 + 0.95 * l.key;
-    vec3 col = mix(uCore, uMid, clamp(light * 0.8, 0.0, 1.0)) * light;
-    float dim = fade;
-    vInk = mix(col, uRim, 0.35 * l.key + 0.35 * twinkle(aSeed)) * dim * 1.1;
-    vTile = col * 0.5 * dim;
-    vAlpha = 0.085 * dim;
-    vGlyph = binaryGlyph(aSeed);
-    vBacked = 1.0;
+    inlay(view, n, aInfo.x * (0.4 + 0.6 * show) * (1.0 + touched * heart * 0.60), kind == 3 ? 4.0 : 0.30);
+    vInk = vec4(ink, show * room);
+    vTile = vec4(s.color * 0.16, kind == 3 ? 0.0 : 0.42 * show * room);
+    vGlyph.x = kind == 3 && touched < 0.16 ? 2.0 : character(seed, touched);
   }
 `;
 
-export const softFragment = /* glsl */ `
-  precision highp float;
-  varying vec3 vInk;
-  varying float vAlpha;
+export const driftGlyphVertex = /* glsl */ `
+  ${lightGLSL}
+  ${glyphVertexGLSL}
+  attribute float aSeed;
+  uniform vec3 uShadow, uCore, uMid, uOuter, uRim;
+  ${driftMotionGLSL}
   void main() {
-    float d = length(gl_PointCoord - 0.5) * 2.0;
-    float a = smoothstep(1.0, 0.0, d);
-    gl_FragColor = vec4(vInk * a * vAlpha, 1.0);
+    vec3 p, n;
+    float fade = driftPetal(uTime, 1.0, p, n);
+    if (fade < 0.004) { hide(); return; }
+    n = normalize(normalMatrix * n);
+    vec3 view = (modelViewMatrix * vec4(p, 1.0)).xyz;
+    vec3 V = normalize(-view);
+    if (dot(n, V) < 0.0) n = -n;
+    float facing = dot(n, uKey);
+    float light = 0.30 + 0.80 * max(facing, 0.0) + 0.40 * max(-facing, 0.0);
+    float touched = ripple(view);
+    vec3 ink = mix(uCore, uMid, clamp(light, 0.0, 1.0)) * light * 1.25 + uOuter * 0.16;
+    ink = mix(ink, uRim, clamp(0.55 * smoothstep(0.75, 1.0, max(aLeaf.y, abs(aLeaf.x))) * light + 0.5 * twinkle(aSeed), 0.0, 1.0));
+    inlay(view, n, aOrigin.w * 0.27 * (1.0 + touched * 0.5), 0.30);
+    vInk = vec4(ink + uRim * touched, fade);
+    vTile = vec4(uShadow * 0.5 * light, 0.45 * fade);
+    vGlyph.x = character(aSeed, touched);
+  }
+`;
+
+/** Digits and hearts thrown off as a bud opens. */
+export const sparkVertex = /* glsl */ `
+  ${lightGLSL}
+  ${glyphVertexGLSL}
+  attribute vec4 aSpark;     // direction, rose index
+  attribute float aSeed;
+  uniform vec3 uCenters[9];
+  uniform float uBurst[9];   // seconds since each rose ignited, negative before
+  uniform vec3 uMid, uOuter, uRim;
+  void main() {
+    int rose = int(aSpark.w + 0.5);
+    float age = uBurst[rose] / mix(1.1, 2.0, hash(aSeed));
+    if (age <= 0.0 || age >= 1.0) { hide(); return; }
+    float out_ = 1.0 - pow(1.0 - age, 3.0);
+    vec3 p = uCenters[rose] + aSpark.xyz * (0.30 + out_ * mix(0.35, 1.15, hash(aSeed * 3.0)));
+    p.y += out_ * 0.12 - age * age * 0.38;
+    p.x += sin(age * 5.0 + aSeed) * 0.05;
+    vec3 view = (modelViewMatrix * vec4(p, 1.0)).xyz;
+    float fade = smoothstep(0.0, 0.08, age) * pow(1.0 - age, 1.4);
+    inlay(view, vec3(0.0, 0.0, 1.0), mix(0.045, 0.085, hash(aSeed * 7.0)), 1.0);
+    vInk = vec4(mix(uRim, uMid, age) * 1.15, fade);
+    vTile = vec4(0.0);
+    vGlyph.x = hash(aSeed * 5.0) > 0.72 ? 3.0 : step(0.5, hash(aSeed * 9.0));
   }
 `;

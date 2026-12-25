@@ -1,13 +1,23 @@
 import bouquet from '../geometry/bouquetGenerator.ts?raw';
 import rose from '../geometry/roseGenerator.ts?raw';
+import builder from '../geometry/surfaceBuilder.ts?raw';
 import scene from '../scene/BinaryBouquetScene.ts?raw';
-import shader from '../shaders/glyphShader.ts?raw';
+import occlusion from '../scene/occlusion.ts?raw';
+import pipeline from '../scene/Pipeline.ts?raw';
+import glyphs from '../shaders/glyphShader.ts?raw';
+import light from '../shaders/light.ts?raw';
+import surfaces from '../shaders/surfaceShader.ts?raw';
 
 /** The Code View shows this site's real source, not a mock-up. */
 const FILES: [string, string][] = [
   ['src/geometry/roseGenerator.ts', rose],
-  ['src/shaders/glyphShader.ts', shader],
+  ['src/shaders/light.ts', light],
+  ['src/shaders/glyphShader.ts', glyphs],
+  ['src/shaders/surfaceShader.ts', surfaces],
   ['src/geometry/bouquetGenerator.ts', bouquet],
+  ['src/geometry/surfaceBuilder.ts', builder],
+  ['src/scene/occlusion.ts', occlusion],
+  ['src/scene/Pipeline.ts', pipeline],
   ['src/scene/BinaryBouquetScene.ts', scene],
 ];
 
@@ -16,8 +26,8 @@ export type Token = [cls: string, text: string];
 const PATTERN = new RegExp([
   '(\\/\\/.*$|\\/\\*.*?\\*\\/|^\\s*\\/?\\*.*$)', // comments
   "('(?:[^'\\\\]|\\\\.)*'|\"(?:[^\"\\\\]|\\\\.)*\")", // strings
-  '(\\b(?:const|let|for|of|if|else|return|new|import|from|export|function|class|private|extends|interface|type|this|void|uniform|attribute|varying|precision|highp|struct|discard)\\b)',
-  '(\\b(?:float|int|vec2|vec3|vec4|mat3|mat4|sampler2D|number|string|boolean|THREE|Math)\\b)',
+  '(\\b(?:const|let|for|of|if|else|return|new|import|from|export|function|class|private|extends|interface|type|this|void|uniform|attribute|varying|precision|highp|struct|discard|async|await|readonly)\\b)',
+  '(\\b(?:float|int|vec2|vec3|vec4|mat2|mat3|mat4|sampler2D|sampler2DShadow|number|string|boolean|THREE|Math)\\b)',
   '(\\b\\d+\\.?\\d*(?:e-?\\d+)?\\b)',
   '(\\b[a-zA-Z_]\\w*(?=\\())', // calls
 ].join('|'), 'g');

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CODE_LINES } from './highlight';
+import type { Token } from './highlight';
 
 const LINE = 18; // px, matches .code-line
 const SPEED = 26; // px per second
@@ -12,7 +12,13 @@ export default function CodePanel({ open, status }: Props) {
   const strip = useRef<HTMLDivElement>(null);
   const [first, setFirst] = useState(0);
   const [rows, setRows] = useState(16);
+  const [lines, setLines] = useState<Token[][]>([]);
   const offset = useRef(0);
+
+  // The source only travels once somebody asks to see it.
+  useEffect(() => {
+    if (open && !lines.length) void import('./highlight').then((m) => setLines(m.CODE_LINES));
+  }, [open, lines.length]);
 
   useEffect(() => {
     if (!open || !view.current) return;
@@ -38,12 +44,12 @@ export default function CodePanel({ open, status }: Props) {
       <div className="panel-bar"><span>binary-bouquet</span><span ref={status} className="panel-status" /></div>
       <div className="code" ref={view} aria-hidden="true">
         <div ref={strip}>
-          {open && Array.from({ length: rows }, (_, i) => {
-            const n = (first + i) % CODE_LINES.length;
+          {open && lines.length > 0 && Array.from({ length: rows }, (_, i) => {
+            const n = (first + i) % lines.length;
             return (
               <div className="code-line" key={first + i}>
                 <span className="ln">{n + 1}</span>
-                {CODE_LINES[n].map(([cls, text], k) => <span key={k} className={cls || undefined}>{text}</span>)}
+                {lines[n].map(([cls, text], k) => <span key={k} className={cls || undefined}>{text}</span>)}
               </div>
             );
           })}
